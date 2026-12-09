@@ -129,6 +129,7 @@ public class Hotseat extends CellLayout implements Insettable {
     private int mBlurDepth;
     private int mOpacity;
     private boolean mCrossWindowBlurEnabled;
+    private boolean mHidingBlurForTransition;
     private final Consumer<Boolean> mCrossWindowBlurListener =
             this::onCrossWindowBlurEnabledChanged;
     private final LauncherPrefChangeListener mPrefChangeListener =
@@ -136,12 +137,14 @@ public class Hotseat extends CellLayout implements Insettable {
     private final StateListener<LauncherState> mStateListener = new StateListener<>() {
         @Override
         public void onStateTransitionStart(LauncherState toState) {
+            mHidingBlurForTransition = isStateHidingHotseat(toState);
             updateBlurState();
             invalidate();
         }
 
         @Override
         public void onStateTransitionComplete(LauncherState finalState) {
+            mHidingBlurForTransition = false;
             updateBlurState();
             invalidate();
         }
@@ -427,6 +430,7 @@ public class Hotseat extends CellLayout implements Insettable {
         mLastBlurBounds.setEmpty();
         mLastCornerRadius = -1f;
         mLastBlurRadius = -1;
+        mHidingBlurForTransition = false;
         Launcher launcher = mActivity instanceof Launcher l ? l : null;
         if (launcher != null && launcher.getStateManager() != null) {
             launcher.getStateManager().removeStateListener(mStateListener);
@@ -494,7 +498,10 @@ public class Hotseat extends CellLayout implements Insettable {
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
         if (hasWindowFocus) {
+            updateBlurState();
             postInvalidate();
+        } else {
+            hideHotseatBlur();
         }
     }
 
@@ -547,17 +554,23 @@ public class Hotseat extends CellLayout implements Insettable {
         return viewAlpha * iconAlpha;
     }
 
-    private boolean isLauncherStateHidingBlur() {
-        if (!(mActivity instanceof Launcher launcher) || launcher.getStateManager() == null) {
+    private boolean isStateHidingHotseat(LauncherState state) {
+        if (!(mActivity instanceof Launcher launcher) || state == null) {
             return false;
         }
-        if (launcher.getStateManager().isInTransition()) {
-            return false;
-        }
-        LauncherState state = launcher.getStateManager().getState();
         return state == LauncherState.ALL_APPS
                 || !state.areElementsVisible(launcher.getLauncherUiState(),
                         LauncherState.HOTSEAT_ICONS);
+    }
+
+    private boolean isLauncherStateHidingBlur() {
+        if (mHidingBlurForTransition) {
+            return true;
+        }
+        if (!(mActivity instanceof Launcher launcher) || launcher.getStateManager() == null) {
+            return false;
+        }
+        return isStateHidingHotseat(launcher.getStateManager().getState());
     }
 
     private boolean canBlurHotseat() {
@@ -565,6 +578,7 @@ public class Hotseat extends CellLayout implements Insettable {
                 && mCrossWindowBlurEnabled
                 && !Utilities.shouldReduceWorkspaceBlurUsage(getContext())
                 && isAttachedToWindow() && isHardwareAccelerated()
+                && hasWindowFocus()
                 && getVisibility() == VISIBLE && isShown()
                 && getWindowVisibility() == VISIBLE
                 && getEffectiveBlurAlpha() > 0f
@@ -581,6 +595,9 @@ public class Hotseat extends CellLayout implements Insettable {
         if (mBackgroundBlurDrawable != null && mBackgroundBlurDrawable.isVisible()) {
             mBackgroundBlurDrawable.setVisible(false, false);
             mLastBlurBounds.setEmpty();
+            mLastCornerRadius = -1f;
+            mLastBlurRadius = -1;
+            invalidate();
         }
     }
 
