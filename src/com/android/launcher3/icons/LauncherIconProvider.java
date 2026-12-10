@@ -28,6 +28,8 @@ import android.text.TextUtils;
 import android.util.ArrayMap;
 import android.util.Log;
 
+import com.android.launcher3.LauncherPrefChangeListener;
+import com.android.launcher3.LauncherPrefs;
 import com.android.launcher3.R;
 import com.android.launcher3.config.FeatureFlags;
 import com.android.launcher3.dagger.ApplicationContext;
@@ -67,6 +69,12 @@ public class LauncherIconProvider extends IconProvider {
 
     protected final ThemeManager mThemeManager;
     protected final Context mContext;
+    private final LauncherPrefChangeListener mThemedIconPrefListener = key -> {
+        mThemedIconMap = null;
+        if (mThemeManager.isMonoThemeEnabled()) {
+            AppReloader.get(mContext).reload();
+        }
+    };
 
     @Inject
     public LauncherIconProvider(
@@ -77,6 +85,8 @@ public class LauncherIconProvider extends IconProvider {
         mThemeManager = themeManager;
         mExternalThemeState = getLawniconsState();
         mThemedIconMap = FeatureFlags.USE_LOCAL_ICON_OVERRIDES.get() ? null : DISABLED_MAP;
+        LauncherPrefs.get(mContext).addListener(
+                mThemedIconPrefListener, LauncherPrefs.USE_AOSPA_THEMED_ICONS);
     }
 
     @Override
@@ -89,9 +99,12 @@ public class LauncherIconProvider extends IconProvider {
         // withAdditionalValues appends. Rebuild the base so repeated reloads remain stable.
         mSystemState = new PersistedItemState();
         super.updateSystemState();
+        String aospaThemeState = LauncherPrefs.USE_AOSPA_THEMED_ICONS.get(mContext)
+                ? "aospa_themed:1" : "aospa_themed:0";
         mSystemState = mSystemState.withTheme(
                 mThemeManager.getIconState().getThemeCode(),
-                mThemeManager.getIconState().isCircle()).withAdditionalValues(mExternalThemeState);
+                mThemeManager.getIconState().isCircle())
+                .withAdditionalValues(mExternalThemeState, aospaThemeState);
     }
 
     private String getLawniconsState() {
@@ -105,6 +118,9 @@ public class LauncherIconProvider extends IconProvider {
     }
 
     private Map<String, ThemeData> getThemedIconMap() {
+        if (!LauncherPrefs.USE_AOSPA_THEMED_ICONS.get(mContext)) {
+            return DISABLED_MAP;
+        }
         if (mThemedIconMap != null) {
             return mThemedIconMap;
         }

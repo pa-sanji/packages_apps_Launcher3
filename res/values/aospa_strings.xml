@@ -18,6 +18,10 @@
     <string name="pref_themed_icons_title">Use themed icons in drawer</string>
     <string name="pref_themed_icons_summary">Follow themed icons used on home screen</string>
 
+    <!-- AOSPA themed icons -->
+    <string name="pref_use_aospa_themed_icons_title">Use AOSPA themed icons</string>
+    <string name="pref_use_aospa_themed_icons_summary">Apply AOSPA\'s built-in themed icon overrides for apps without native monochrome icons</string>
+
     <!-- Application name -->
     <string name="aospa_app_name" translatable="false">Paranoid Launcher</string>
 
