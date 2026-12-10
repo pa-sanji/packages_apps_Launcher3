@@ -69,12 +69,7 @@ public class LauncherIconProvider extends IconProvider {
 
     protected final ThemeManager mThemeManager;
     protected final Context mContext;
-    private final LauncherPrefChangeListener mThemedIconPrefListener = key -> {
-        mThemedIconMap = null;
-        if (mThemeManager.isMonoThemeEnabled()) {
-            AppReloader.get(mContext).reload();
-        }
-    };
+    private final LauncherPrefChangeListener mThemedIconPrefListener;
 
     @Inject
     public LauncherIconProvider(
@@ -83,6 +78,12 @@ public class LauncherIconProvider extends IconProvider {
         super(context);
         mContext = context;
         mThemeManager = themeManager;
+        mThemedIconPrefListener = key -> {
+            mThemedIconMap = null;
+            if (mThemeManager.isMonoThemeEnabled()) {
+                AppReloader.get(mContext).reload();
+            }
+        };
         mExternalThemeState = getLawniconsState();
         mThemedIconMap = FeatureFlags.USE_LOCAL_ICON_OVERRIDES.get() ? null : DISABLED_MAP;
         LauncherPrefs.get(mContext).addListener(
