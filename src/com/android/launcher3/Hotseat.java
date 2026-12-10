@@ -478,8 +478,7 @@ public class Hotseat extends CellLayout implements Insettable {
     public void onVisibilityAggregated(boolean isVisible) {
         super.onVisibilityAggregated(isVisible);
         if (isVisible) {
-            updateBlurState();
-            postInvalidate();
+            refreshBlur();
         } else {
             hideHotseatBlur();
         }
@@ -521,8 +520,8 @@ public class Hotseat extends CellLayout implements Insettable {
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
         if (hasWindowFocus) {
-            updateBlurState();
-            postInvalidateOnAnimation();
+            refreshBlur();
+            post(this::refreshBlur);
         }
     }
 
@@ -615,7 +614,10 @@ public class Hotseat extends CellLayout implements Insettable {
     /** Re-synchronizes dock blur state before PreDraw and schedules a redraw. */
     public void refreshBlur() {
         updateBlurState();
-        invalidate();
+        if (mBackgroundBlurDrawable != null && mBackgroundBlurDrawable.isVisible()) {
+            mBackgroundBlurDrawable.invalidateSelf();
+        }
+        postInvalidateOnAnimation();
     }
 
     private void updateBlurState() {
