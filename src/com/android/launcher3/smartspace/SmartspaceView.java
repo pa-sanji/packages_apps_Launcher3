@@ -265,7 +265,7 @@ final class SmartspaceView extends LinearLayout {
             loadIcon(card, drawable -> {
                 if (generation != mWeatherGeneration) return;
                 mWeatherIconLoaded = true;
-                if (drawable != null) drawable.setBounds(0, 0, dp(22), dp(22));
+                if (drawable != null) drawable.setBounds(0, 0, dp(20), dp(20));
                 mWeather.setCompoundDrawablesRelative(drawable, null, null, null);
             });
         }
@@ -328,7 +328,9 @@ final class SmartspaceView extends LinearLayout {
         }
         try {
             card.icon.loadDrawableAsync(getContext(), drawable -> {
-                if (!mActive) return;
+                // The generation check in the caller already rejects stale cards. Do not
+                // drop the icon while the view is temporarily inactive, otherwise it stays
+                // unloaded until the next Smartspace update.
                 callback.accept(drawable);
             }, mHandler);
         } catch (RuntimeException e) {

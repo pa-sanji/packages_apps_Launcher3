@@ -99,6 +99,7 @@ public class Hotseat extends CellLayout implements Insettable {
     private static final float BACKGROUND_ICON_PADDING_DP = 10f;
     private static final float BACKGROUND_END_PADDING_DP = 14f;
     private static final float BACKGROUND_QSB_GAP_DP = 8f;
+    private static final float UNIFIED_CHIN_GAP_DP = 6f;
 
     @ViewDebug.ExportedProperty(category = "launcher")
     private boolean mHasVerticalHotseat;
@@ -120,6 +121,8 @@ public class Hotseat extends CellLayout implements Insettable {
     private final Rect mLastBlurBounds = new Rect();
     private float mLastCornerRadius = -1f;
     private int mLastBlurRadius = -1;
+    private int mLastBlurAlpha = -1;
+    private int mUnifiedDockDrop;
     private final Rect mTempCellRect1 = new Rect();
     private final Rect mTempCellRect2 = new Rect();
     private final Rect mInsets = new Rect();
@@ -197,6 +200,7 @@ public class Hotseat extends CellLayout implements Insettable {
             protected void apply(float value) {
                 super.apply(value);
                 if (mShowHotseatBg) {
+                    updateBlurState();
                     invalidate();
                 }
             }
@@ -369,6 +373,7 @@ public class Hotseat extends CellLayout implements Insettable {
             lp.height = grid.getHotseatProfile().getBarSizePx();
         }
 
+        mUnifiedDockDrop = 0;
         Rect padding = grid.getHotseatLayoutPadding(getContext());
         if (mShowHotseatBg) {
             int iconSize = grid.getWorkspaceProfile().getIconSizePx();
@@ -391,6 +396,13 @@ public class Hotseat extends CellLayout implements Insettable {
                 int backgroundTopInset = Math.max(0, overhang - padding.top);
                 lp.height += backgroundTopInset;
                 padding.top += backgroundTopInset;
+                if (isUnifiedDock()
+                        && !grid.getDeviceProperties().getTaskbarConfiguration().isTaskbarPresent()) {
+                    mUnifiedDockDrop = computeUnifiedDockDrop(
+                            grid, insets, lp.height, padding.top, padding.bottom);
+                    padding.top += mUnifiedDockDrop;
+                    padding.bottom -= mUnifiedDockDrop;
+                }
             }
         }
         setPadding(padding.left, padding.top, padding.right, padding.bottom);
@@ -466,6 +478,7 @@ public class Hotseat extends CellLayout implements Insettable {
     public void onVisibilityAggregated(boolean isVisible) {
         super.onVisibilityAggregated(isVisible);
         if (isVisible) {
+            updateBlurState();
             postInvalidate();
         } else {
             hideHotseatBlur();
@@ -493,10 +506,12 @@ public class Hotseat extends CellLayout implements Insettable {
                 int blurAlpha = Math.round(255f * getEffectiveBlurAlpha());
                 if (blurAlpha <= 0) {
                     hideHotseatBlur();
-                } else {
+                } else if (mLastBlurAlpha != blurAlpha) {
                     mBackgroundBlurDrawable.setAlpha(blurAlpha);
+                    mLastBlurAlpha = blurAlpha;
                 }
             } else {
+                updateBlurState();
                 invalidate();
             }
         }
@@ -560,6 +575,12 @@ public class Hotseat extends CellLayout implements Insettable {
         return viewAlpha * iconAlpha;
     }
 
+    private boolean isPreparingWorkspaceBlur() {
+        // Avoid capturing the live dock blur into the RenderNode used for the folder backdrop.
+        return mActivity.getActivityComponent().getBlurBackgroundHelper()
+                .isPreparingWorkspaceBlur();
+    }
+
     private boolean isStateHidingHotseat(LauncherState state) {
         if (!(mActivity instanceof Launcher launcher) || state == null) {
             return false;
@@ -587,23 +608,90 @@ public class Hotseat extends CellLayout implements Insettable {
                 && getVisibility() == VISIBLE && isShown()
                 && getWindowVisibility() == VISIBLE
                 && getEffectiveBlurAlpha() > 0f
+                && !isPreparingWorkspaceBlur()
                 && !isLauncherStateHidingBlur();
     }
 
+    /** Re-synchronizes dock blur state before PreDraw and schedules a redraw. */
+    public void refreshBlur() {
+        updateBlurState();
+        invalidate();
+    }
+
     private void updateBlurState() {
-        if (!canBlurHotseat()) {
+        syncBlurDrawable();
+    }
+
+    private float computePillCornerRadius() {
+        float cornerRadius = Math.min(mPillRect.width(), mPillRect.height()) / 2f;
+        if (isUnifiedDock()) {
+            // Keep the corners concentric with the search box.
+            cornerRadius = Math.min(cornerRadius, mQsb.getHeight() / 2f - getQsbRingPx()
+                    + Utilities.dpToPx(BACKGROUND_END_PADDING_DP));
+        }
+        return cornerRadius;
+    }
+
+    private boolean syncBlurDrawable() {
+        if (!canBlurHotseat() || mCountX <= 0 || mCountY <= 0
+                || mCellWidth <= 0 || mCellHeight <= 0 || !updatePillBounds()) {
             hideHotseatBlur();
-        } else if (mBackgroundBlurDrawable == null || !mBackgroundBlurDrawable.isVisible()) {
+            return false;
+        }
+        float iconAlpha = Utilities.boundToRange(getShortcutsAndWidgets().getAlpha(), 0f, 1f);
+        int blurAlpha = Math.round(255f * getEffectiveBlurAlpha());
+        if (Math.round(255f * iconAlpha) <= 0 || blurAlpha <= 0) {
+            hideHotseatBlur();
+            return false;
+        }
+        if (mBackgroundBlurDrawable == null && getViewRootImpl() != null) {
+            mBackgroundBlurDrawable = getViewRootImpl().createBackgroundBlurDrawable();
+            if (mBackgroundBlurDrawable != null) {
+                mBackgroundBlurDrawable.setCallback(this);
+                mLastBlurBounds.setEmpty();
+                mLastCornerRadius = -1f;
+                mLastBlurRadius = -1;
+                mLastBlurAlpha = -1;
+            }
+        }
+        if (mBackgroundBlurDrawable == null) {
+            return false;
+        }
+        float cornerRadius = computePillCornerRadius();
+        if (!mLastBlurBounds.equals(mPillRect)) {
+            mBackgroundBlurDrawable.setBounds(mPillRect);
+            mLastBlurBounds.set(mPillRect);
+        }
+        if (mLastCornerRadius != cornerRadius) {
+            mBackgroundBlurDrawable.setCornerRadius(cornerRadius);
+            mLastCornerRadius = cornerRadius;
+        }
+        if (mLastBlurRadius != mBlurDepth) {
+            mBackgroundBlurDrawable.setBlurRadius(mBlurDepth);
+            mLastBlurRadius = mBlurDepth;
+        }
+        if (mLastBlurAlpha != blurAlpha) {
+            mBackgroundBlurDrawable.setAlpha(blurAlpha);
+            mLastBlurAlpha = blurAlpha;
+        }
+        if (!mBackgroundBlurDrawable.isVisible()) {
+            // Register with BackgroundBlurDrawable.Aggregator before PreDraw snapshots the frame.
+            mBackgroundBlurDrawable.setVisible(true, false);
             postInvalidateOnAnimation();
         }
+        return true;
     }
 
     private void hideHotseatBlur() {
+        if (isPreparingWorkspaceBlur()) {
+            return;
+        }
         if (mBackgroundBlurDrawable != null && mBackgroundBlurDrawable.isVisible()) {
             mBackgroundBlurDrawable.setVisible(false, false);
             mLastBlurBounds.setEmpty();
             mLastCornerRadius = -1f;
             mLastBlurRadius = -1;
+            mLastBlurAlpha = -1;
             invalidate();
         }
     }
@@ -626,47 +714,13 @@ public class Hotseat extends CellLayout implements Insettable {
             return;
         }
 
-        float cornerRadius = Math.min(mPillRect.width(), mPillRect.height()) / 2f;
-        if (isUnifiedDock()) {
-            // Keep the corners concentric with the search box.
-            cornerRadius = Math.min(cornerRadius, mQsb.getHeight() / 2f - getQsbRingPx()
-                    + Utilities.dpToPx(BACKGROUND_END_PADDING_DP));
-        }
-        int blurAlpha = Math.round(255f * getEffectiveBlurAlpha());
-        if (canvas.isHardwareAccelerated() && canBlurHotseat() && blurAlpha > 0) {
-            if (mBackgroundBlurDrawable == null && getViewRootImpl() != null) {
-                mBackgroundBlurDrawable = getViewRootImpl().createBackgroundBlurDrawable();
-                if (mBackgroundBlurDrawable != null) {
-                    mBackgroundBlurDrawable.setCallback(this);
-                }
-            }
-            if (mBackgroundBlurDrawable != null) {
-                if (!mLastBlurBounds.equals(mPillRect)) {
-                    mBackgroundBlurDrawable.setBounds(mPillRect);
-                    mLastBlurBounds.set(mPillRect);
-                }
-                if (mLastCornerRadius != cornerRadius) {
-                    mBackgroundBlurDrawable.setCornerRadius(cornerRadius);
-                    mLastCornerRadius = cornerRadius;
-                }
-                if (mLastBlurRadius != mBlurDepth) {
-                    mBackgroundBlurDrawable.setBlurRadius(mBlurDepth);
-                    mLastBlurRadius = mBlurDepth;
-                }
-                mBackgroundBlurDrawable.setAlpha(blurAlpha);
-                boolean becameVisible = !mBackgroundBlurDrawable.isVisible();
-                if (becameVisible) {
-                    mBackgroundBlurDrawable.setVisible(true, false);
-                }
+        float cornerRadius = computePillCornerRadius();
+        if (canvas.isHardwareAccelerated()) {
+            if (syncBlurDrawable()) {
                 mBackgroundBlurDrawable.draw(canvas);
-                if (becameVisible) {
-                    // Ensure Aggregator's newly registered OnPreDrawListener runs on the next frame
-                    // so SurfaceFlinger receives the restored BlurRegion even when home is idle.
-                    postInvalidateOnAnimation();
-                }
+            } else if (!isPreparingWorkspaceBlur()) {
+                hideHotseatBlur();
             }
-        } else if (canvas.isHardwareAccelerated()) {
-            hideHotseatBlur();
         }
 
         if (mBackgroundTintDrawable.getCornerRadius() != cornerRadius) {
@@ -862,18 +916,41 @@ public class Hotseat extends CellLayout implements Insettable {
         }
         int bottom = height - (bottomOffset - subtraction);
         if (isUnifiedDock()) {
-            bottom -= getUnifiedQsbLift(bottom - qsbHeight);
+            int iconSize = dp.getWorkspaceProfile().getIconSizePx();
+            cellToRect(0, 0, 1, 1, mIconRowRect);
+            int iconBottom = mIconRowRect.centerY() + Utilities.getIconVisibleSizePx(iconSize) / 2;
+            int ring = getQsbRingPx();
+            int pad = Utilities.dpToPx(BACKGROUND_END_PADDING_DP);
+            int desiredQsbBottom = iconBottom + pad - ring + qsbHeight;
+            int gap = (bottom - qsbHeight) + ring - iconBottom;
+            int liftedBottom = bottom - Math.max(0, gap - pad);
+            bottom = Math.max(liftedBottom, Math.min(desiredQsbBottom, bottom + mUnifiedDockDrop));
         }
         mQsb.layout(left, bottom - qsbHeight, right, bottom);
     }
 
-    /** Returns how far to raise the QSB so its gap to the icons matches the card padding. */
-    private int getUnifiedQsbLift(int qsbTop) {
-        int iconSize = mActivity.getDeviceProfile().getWorkspaceProfile().getIconSizePx();
-        cellToRect(0, 0, 1, 1, mIconRowRect);
-        int iconBottom = mIconRowRect.centerY() + Utilities.getIconVisibleSizePx(iconSize) / 2;
-        int gap = qsbTop + getQsbRingPx() - iconBottom;
-        return Math.max(0, gap - Utilities.dpToPx(BACKGROUND_END_PADDING_DP));
+    /**
+     * Computes how far to lower the unified dock (icons + QSB together) so the blur card sits
+     * cleanly above the bottom chin without enlarging the gap between icons and QSB.
+     */
+    private int computeUnifiedDockDrop(
+            DeviceProfile dp, Rect insets, int height, int paddingTop, int paddingBottom) {
+        int cellHeight = height - paddingTop - paddingBottom;
+        int iconVisibleSize = Utilities.getIconVisibleSizePx(
+                dp.getWorkspaceProfile().getIconSizePx());
+        int iconBottom = paddingTop + cellHeight / 2 + iconVisibleSize / 2;
+        int qsbHeight = dp.getHotseatProfile().getQsbHeight();
+        int qsbBottomDefault = height - (dp.getHotseatProfile().getBarBottomSpacePx()
+                - dp.getHotseatProfile().getQsbShadowHeight());
+        int ring = getQsbRingPx();
+        int pad = Utilities.dpToPx(BACKGROUND_END_PADDING_DP);
+        int gap = (qsbBottomDefault - qsbHeight) + ring - iconBottom;
+        int currentQsbBottom = qsbBottomDefault - Math.max(0, gap - pad);
+        int desiredPillBottomMargin = Math.max(
+                pad, insets.bottom + Utilities.dpToPx(UNIFIED_CHIN_GAP_DP));
+        int targetQsbBottom = height - desiredPillBottomMargin + ring - pad;
+        int drop = Math.max(0, targetQsbBottom - currentQsbBottom);
+        return Math.min(drop, Math.max(0, paddingBottom - 1));
     }
 
     /**
